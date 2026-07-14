@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+data/browser_profile/
+data/*.sqlite3
+logs/
+build/
+dist/
+*.spec
+*_backup_*.xlsx
