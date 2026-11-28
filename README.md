@@ -74,7 +74,7 @@ The documented desktop workflow targets Windows with Python 3.12, Tkinter, and a
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m playwright install chromium
-.\.venv\Scripts\python.exe -c "from openpyxl import Workbook; from instagram_store_collector.excel_store import REQUIRED_HEADERS; w=Workbook(); w.active.append(REQUIRED_HEADERS); w.save('synthetic-workbook.xlsx'); w.close()"
+.\.venv\Scripts\python.exe -m instagram_store_collector.create_example_workbook
 .\.venv\Scripts\python.exe app.py
 ```
 
@@ -89,13 +89,14 @@ The installation commands and the offline test suite can be used independently. 
 
 ```powershell
 .\.venv\Scripts\python.exe -m tests.test_core
+.\.venv\Scripts\python.exe -m unittest tests.test_failures -v
 ```
 
-The offline suite passed **7 tests** on Windows with Python 3.14. It covers numeric parsing, join-year text and dialog identity, handle normalization, browser URL identity using a stub, workbook updates, row mismatch protection, and SQLite snapshot replacement. Workbook and database tests create their own fixtures. The suite does not sign in, browse Instagram, or establish present-day compatibility with the live interface.
+The offline suite contains 14 tests and runs on Windows CI. It covers numeric parsing, join-year text and dialog identity, handle normalization, browser URL identity using a stub, workbook updates, row mismatch protection, and SQLite snapshot replacement. Workbook and database tests create their own fixtures. Additional cases cover missing headers and fields, empty rows, invalid archives, a failed atomic replacement, cancellation, and transaction rollback. The suite does not sign in, browse Instagram, or establish present-day compatibility with the live interface.
 
 ## Packaging and maintenance
 
-`START_HERE.bat` and `install_and_run.ps1` form the guided Windows installer. `RUN_APP.bat` is a launch shortcut and `DIAGNOSE.bat` is a local diagnostic tool. `setup_windows.bat` and `run_windows.bat` are compatibility wrappers around the current scripts. The guided installer expects the legacy workbook at its default path. The explicit installation steps above support a freshly generated workbook.
+`START_HERE.bat` and `install_and_run.ps1` form the guided Windows installer. `RUN_APP.bat` is a launch shortcut and `DIAGNOSE.bat` is a local diagnostic tool. `setup_windows.bat` and `run_windows.bat` are compatibility wrappers around the current scripts. The guided installer creates an ignored synthetic workbook when absent. The generator refuses to overwrite an existing file. To process an authorized workbook, select a separate local copy in the application. Treat the synthetic handles as fixtures for inspecting the schema and running offline tests.
 
 `build_exe_windows.bat` uses PyInstaller for optional packaging. PyInstaller is in the existing dependency list for that task. The source and offline tests use openpyxl and Playwright; they can run independently of desktop packaging.
 

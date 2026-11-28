@@ -8,7 +8,7 @@ DATA_DIR = BASE_DIR / "data"
 LOG_DIR = BASE_DIR / "logs"
 BROWSER_PROFILE_DIR = DATA_DIR / "browser_profile"
 STATE_DB_PATH = DATA_DIR / "collector_state.sqlite3"
-DEFAULT_EXCEL_PATH = BASE_DIR / "Instagram_Store_Database.xlsx"
+DEFAULT_EXCEL_PATH = DATA_DIR / "synthetic-workbook.xlsx"
 
 DEFAULT_START_ROW = 57
 MIN_START_ROW = 2

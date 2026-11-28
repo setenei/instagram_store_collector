@@ -10,7 +10,7 @@ if not exist "logs" mkdir "logs"
   echo Folder: %cd%
   echo.
   echo --- Required files ---
-  for %%F in (app.py instagram_store_collector\ui.py instagram_store_collector\config.py instagram_store_collector\instagram_client.py instagram_store_collector\excel_store.py instagram_store_collector\state_store.py requirements.txt Instagram_Store_Database.xlsx) do (
+  for %%F in (app.py instagram_store_collector\ui.py instagram_store_collector\config.py instagram_store_collector\instagram_client.py instagram_store_collector\excel_store.py instagram_store_collector\state_store.py requirements.txt instagram_store_collector\create_example_workbook.py) do (
     if exist "%%F" (echo OK: %%F) else (echo MISSING: %%F)
   )
   echo.

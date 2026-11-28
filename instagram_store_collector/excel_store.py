@@ -4,9 +4,11 @@ import os
 from copy import copy
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from zipfile import BadZipFile
 
 from openpyxl import load_workbook
 from openpyxl.cell.cell import Cell
+from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.worksheet import Worksheet
 
 from .models import ProfileData
@@ -67,6 +69,8 @@ class ExcelStore:
             raise ExcelStoreError(
                 "The Excel file is open in another program. Close it and try again."
             ) from exc
+        except (BadZipFile, InvalidFileException) as exc:
+            raise ExcelStoreError("The selected file is not a readable Excel workbook.") from exc
         worksheet = workbook[workbook.sheetnames[0]]
         return workbook, worksheet
 

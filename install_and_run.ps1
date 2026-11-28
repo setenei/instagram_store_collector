@@ -108,8 +108,14 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Playwright Chromium could not be installed.' }
 
     Write-Step 'Running startup checks'
-    & $venvPython -c "import tkinter, openpyxl, playwright; from pathlib import Path; assert Path('Instagram_Store_Database.xlsx').exists(); print('Startup checks passed.')"
+    & $venvPython -c "import tkinter, openpyxl, playwright; print('Startup checks passed.')"
     if ($LASTEXITCODE -ne 0) { throw 'A startup dependency check failed.' }
+
+    if (-not (Test-Path -LiteralPath 'data/synthetic-workbook.xlsx')) {
+        Write-Step 'Creating a synthetic example workbook'
+        & $venvPython -m instagram_store_collector.create_example_workbook
+        if ($LASTEXITCODE -ne 0) { throw 'The example workbook could not be generated.' }
+    }
 
     Write-Step 'Opening the application'
     & $venvPython 'app.py'
