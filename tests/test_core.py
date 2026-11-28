@@ -1,8 +1,11 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
-from instagram_store_collector.excel_store import ExcelStore
-from instagram_store_collector.instagram_client import InstagramClient, clean_username, parse_compact_number
+from openpyxl import Workbook, load_workbook
+
+from instagram_store_collector.excel_store import ExcelStore, ExcelStoreError, REQUIRED_HEADERS
+from instagram_store_collector.instagram_client import InstagramClient, InstagramError, clean_username, parse_compact_number
 from instagram_store_collector.models import ProfileData
 from instagram_store_collector.state_store import StateStore
 
@@ -18,75 +21,139 @@ def test_joined_year_parser() -> None:
     assert InstagramClient._parse_joined_year("Date joined: March 2018") == 2018
     assert InstagramClient._parse_joined_year("No date shown") is None
     assert InstagramClient._dialog_matches_username(
-        "About this account\nyesitachc\nDate joined\nJanuary 2020", "yesitachc"
+        "About this account\nfixture_alpha\nDate joined\nJanuary 2020", "fixture_alpha"
     )
     assert not InstagramClient._dialog_matches_username(
-        "About this account\nyesitachc_store\nDate joined\nJanuary 2020", "yesitachc"
+        "About this account\nfixture_alpha_shop\nDate joined\nJanuary 2020", "fixture_alpha"
     )
 
 
 def test_exact_username_cleaning() -> None:
-    assert clean_username("@Exact.Shop") == "exact.shop"
-    assert clean_username("https://www.instagram.com/Exact.Shop/") == "exact.shop"
-    assert clean_username("Exact Shop") == ""
-    assert ExcelStore.clean_username("instagram.com/Exact.Shop/") == "exact.shop"
-    assert ExcelStore.clean_username("Exact Shop") == ""
+    for normalize in (clean_username, ExcelStore.clean_username, StateStore.clean_username):
+        assert normalize("@Fixture.Alpha") == "fixture.alpha"
+        assert normalize("instagram.com/Fixture.Alpha/") == "fixture.alpha"
+        assert normalize("https://www.instagram.com/Fixture.Alpha/?ref=test") == "fixture.alpha"
+        assert normalize("Fixture Alpha") == ""
+        assert normalize("https://instagram.com.example.invalid/Fixture.Alpha/") == ""
+        assert normalize("https://www.instagram.com/p/example/") == ""
+        assert normalize("https://www.instagram.com/@Fixture.Alpha/") == ""
+        assert normalize("https://[instagram.com/Fixture.Alpha/") == ""
+    assert ExcelStore.clean_username("bilinmiyor") == ""
+
+
+def test_exact_browser_profile_identity() -> None:
+    client = InstagramClient(Path("unused"), lambda _: None)
+    client._meta_content = lambda page, selector: page.canonical
+    page = SimpleNamespace(
+        url="https://www.instagram.com/fixture_alpha/",
+        canonical="https://www.instagram.com/fixture_alpha/",
+    )
+    client._verify_exact_profile_page(page, "fixture_alpha")
+    page.url = "https://www.instagram.com/fixture_alpha/other/"
+    try:
+        client._verify_exact_profile_page(page, "fixture_alpha")
+    except InstagramError:
+        pass
+    else:
+        raise AssertionError("A non-profile URL was accepted.")
+    page.url = "https://www.instagram.com/fixture_alpha/"
+    page.canonical = "https://www.instagram.com/fixture_other/"
+    try:
+        client._verify_exact_profile_page(page, "fixture_alpha")
+    except InstagramError:
+        pass
+    else:
+        raise AssertionError("A mismatched canonical profile URL was accepted.")
+
+
+def make_workbook(path: Path) -> None:
+    workbook = Workbook()
+    try:
+        sheet = workbook.active
+        sheet.append(REQUIRED_HEADERS)
+        sheet.cell(5, 2, "fixture_before")
+        sheet.cell(6, 2, "fixture_in_range")
+        sheet.cell(8, 2, "fixture_after")
+        workbook.save(path)
+    finally:
+        workbook.close()
 
 
 def test_excel_single_file_and_rows() -> None:
-    source = Path(__file__).resolve().parents[1] / "Instagram_Store_Database.xlsx"
     with TemporaryDirectory() as temp:
         target = Path(temp) / "db.xlsx"
-        target.write_bytes(source.read_bytes())
+        make_workbook(target)
         store = ExcelStore(target)
 
-        before_files = {path.name for path in Path(temp).iterdir()}
-        before_count = len(store.usernames())
-        store.add_or_update_profile(
-            ProfileData(
-                username="unit_test_shop",
-                display_name="Unit Test Shop",
-                followers_count=12345,
-                posts_count=321,
-            )
-        )
-        after_count = len(store.usernames())
-        assert after_count == before_count + 1
-        assert {path.name for path in Path(temp).iterdir()} == before_files
+        assert store.usernames_in_row_range(6, 2) == [(6, "fixture_in_range")]
+        profile = ProfileData(username="fixture_appended", display_name="=1+1", followers_count=12345)
+        row = store.add_or_update_profile(profile)
+        assert row == 9
+        assert store.add_or_update_profile(profile) == row
+        assert len(store.usernames()) == 4
+        assert {path.name for path in Path(temp).iterdir()} == {target.name}
+        store.update_statistics_at_row(row, profile.username, ProfileData(username=profile.username, posts_count=654))
+        store.update_join_year_at_row(row, profile.username, 2020)
 
-        rows = store.usernames_in_row_range(57, 20)
-        assert all(57 <= row <= 76 for row, _ in rows)
+        workbook = load_workbook(target)
+        try:
+            sheet = workbook.active
+            assert sheet.cell(row, 1).value == "=1+1"
+            assert sheet.cell(row, 1).data_type == "s"
+            assert sheet.cell(row, 3).value == 654
+            assert sheet.cell(row, 4).value == 12345
+            assert sheet.cell(row, 5).value == 2020
+        finally:
+            workbook.close()
 
-        appended_row = max(row for row, username in store.usernames_in_row_range(2, 2000) if username == "unit_test_shop")
-        store.update_statistics_at_row(
-            appended_row,
-            "unit_test_shop",
-            ProfileData(username="unit_test_shop", followers_count=54321, posts_count=654),
-        )
-        store.update_join_year_at_row(appended_row, "unit_test_shop", 2020)
+
+def test_row_mismatch_leaves_workbook_unchanged() -> None:
+    with TemporaryDirectory() as temp:
+        target = Path(temp) / "db.xlsx"
+        make_workbook(target)
+        store = ExcelStore(target)
+        before = target.read_bytes()
+        for operation in (
+            lambda: store.update_statistics_at_row(6, "fixture_before", ProfileData("fixture_before")),
+            lambda: store.update_statistics_at_row(6, "fixture_in_range", ProfileData("fixture_before")),
+            lambda: store.update_join_year_at_row(6, "fixture_before", 2020),
+        ):
+            try:
+                operation()
+            except ExcelStoreError:
+                pass
+            else:
+                raise AssertionError("The mismatched row was accepted.")
+        assert target.read_bytes() == before
 
 
 def test_following_snapshot() -> None:
     with TemporaryDirectory() as temp:
         state = StateStore(Path(temp) / "state.sqlite3")
-        state.mark_excel_accounts(["old_excel_account"])
+        state.mark_excel_accounts(["fixture_old"])
         assert not state.has_following_snapshot()
-        state.replace_following_snapshot(["shop_a", "shop_b"])
+        state.replace_following_snapshot(["fixture_a", "@FIXTURE_A", "fixture_b"])
         assert state.has_following_snapshot()
         assert state.following_snapshot_count() == 2
-        assert state.is_currently_following("shop_a")
-        assert not state.is_currently_following("old_excel_account")
+        assert state.is_currently_following("fixture_a")
+        assert not state.is_currently_following("fixture_old")
 
-        state.replace_following_snapshot(["shop_b", "shop_c"])
-        assert not state.is_currently_following("shop_a")
-        assert state.is_currently_following("shop_b")
-        assert state.is_currently_following("shop_c")
+        state.replace_following_snapshot(["fixture_b", "fixture_c"])
+        assert not state.is_currently_following("fixture_a")
+        assert state.is_currently_following("fixture_b")
+        assert state.is_currently_following("fixture_c")
 
 
 if __name__ == "__main__":
-    test_numbers()
-    test_joined_year_parser()
-    test_exact_username_cleaning()
-    test_excel_single_file_and_rows()
-    test_following_snapshot()
-    print("Core tests passed.")
+    tests = (
+        test_numbers,
+        test_joined_year_parser,
+        test_exact_username_cleaning,
+        test_exact_browser_profile_identity,
+        test_excel_single_file_and_rows,
+        test_row_mismatch_leaves_workbook_unchanged,
+        test_following_snapshot,
+    )
+    for test in tests:
+        test()
+    print(f"{len(tests)} core tests passed.")

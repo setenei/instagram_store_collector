@@ -5,7 +5,6 @@ import re
 import time
 from pathlib import Path
 from typing import Callable
-from urllib.parse import urlparse
 
 from playwright.sync_api import (
     BrowserContext,
@@ -17,6 +16,7 @@ from playwright.sync_api import (
 
 from .config import INSTAGRAM_BASE_URL
 from .models import ProfileData
+from .usernames import normalize_username
 
 
 LogCallback = Callable[[str], None]
@@ -34,7 +34,6 @@ class InstagramChallenge(InstagramError):
     pass
 
 
-USERNAME_RE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
 
 EXCLUDED_ROUTES = {
     "accounts", "about", "developer", "direct", "emails", "explore", "legal",
@@ -44,16 +43,7 @@ EXCLUDED_ROUTES = {
 
 def clean_username(value: str) -> str:
     """Return one exact Instagram handle; reject display names/free text."""
-    raw = str(value or "").strip()
-    if "instagram.com" in raw.lower():
-        parsed = urlparse(raw if "://" in raw else f"https://{raw}")
-        parts = [part for part in parsed.path.split("/") if part]
-        raw = parts[0] if parts else ""
-    else:
-        raw = raw.lstrip("@").strip().strip("/")
-        raw = raw.split("?", 1)[0].split("#", 1)[0].strip("/")
-    clean = raw.lower()
-    return clean if USERNAME_RE.fullmatch(clean) else ""
+    return normalize_username(value)
 
 
 def parse_compact_number(text: str) -> tuple[int | None, bool]:
@@ -497,23 +487,12 @@ class InstagramClient:
 
     def _verify_exact_profile_page(self, page: Page, expected_username: str) -> None:
         """Refuse redirects, searches, or similarly named accounts."""
-        current_path = urlparse(page.url).path.strip("/")
-        current_username = current_path.split("/", 1)[0].lower() if current_path else ""
-        if current_username != expected_username.lower():
-            raise InstagramError(
-                f"Instagram opened @{current_username or 'unknown'} instead of the exact username "
-                f"@{expected_username}. Nothing was written."
-            )
+        if normalize_username(page.url) != expected_username.lower():
+            raise InstagramError("The browser did not open the expected profile URL.")
 
         og_url = self._meta_content(page, 'meta[property="og:url"]')
-        if og_url:
-            og_path = urlparse(og_url).path.strip("/")
-            og_username = og_path.split("/", 1)[0].lower() if og_path else ""
-            if og_username and og_username != expected_username.lower():
-                raise InstagramError(
-                    f"The loaded profile identifies itself as @{og_username}, not @{expected_username}. "
-                    "Nothing was written."
-                )
+        if og_url and normalize_username(og_url) != expected_username.lower():
+            raise InstagramError("The loaded profile's canonical URL does not match.")
 
     def collect_profile(self, username: str, include_join_year: bool = False) -> ProfileData:
         clean = clean_username(username)

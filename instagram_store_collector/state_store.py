@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import re
 import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
-from urllib.parse import urlparse
+from .usernames import normalize_username
 
-USERNAME_RE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
 
 
 def utc_now() -> str:
@@ -20,10 +20,12 @@ class StateStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path)
-        connection.row_factory = sqlite3.Row
-        return connection
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        # Commit or roll back before releasing the SQLite file.
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.row_factory = sqlite3.Row
+            yield connection
 
     def _initialize(self) -> None:
         with self._connect() as conn:
@@ -68,7 +70,7 @@ class StateStore:
     def replace_following_snapshot(self, usernames: Iterable[str]) -> int:
         """Replace the current Following snapshot with one exact scanned list."""
         now = utc_now()
-        cleaned = sorted({self.clean_username(item) for item in usernames if self.clean_username(item)})
+        cleaned = sorted({username for item in usernames if (username := self.clean_username(item))})
         with self._connect() as conn:
             before = conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
             conn.execute("UPDATE accounts SET is_following=0")
@@ -126,7 +128,7 @@ class StateStore:
 
     def mark_excel_accounts(self, usernames: Iterable[str]) -> None:
         now = utc_now()
-        cleaned = sorted({self.clean_username(item) for item in usernames if self.clean_username(item)})
+        cleaned = sorted({username for item in usernames if (username := self.clean_username(item))})
         if not cleaned:
             return
         with self._connect() as conn:
@@ -190,13 +192,4 @@ class StateStore:
 
     @staticmethod
     def clean_username(value: str) -> str:
-        raw = str(value or "").strip()
-        if "instagram.com" in raw.lower():
-            parsed = urlparse(raw if "://" in raw else f"https://{raw}")
-            parts = [part for part in parsed.path.split("/") if part]
-            raw = parts[0] if parts else ""
-        else:
-            raw = raw.lstrip("@").strip().strip("/")
-            raw = raw.split("?", 1)[0].split("#", 1)[0].strip("/")
-        clean = raw.lower()
-        return clean if USERNAME_RE.fullmatch(clean) else ""
+        return normalize_username(value)

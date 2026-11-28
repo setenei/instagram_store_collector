@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import os
-import re
 from copy import copy
 from pathlib import Path
-from urllib.parse import urlparse
+from tempfile import NamedTemporaryFile
 
 from openpyxl import load_workbook
 from openpyxl.cell.cell import Cell
 from openpyxl.worksheet.worksheet import Worksheet
 
 from .models import ProfileData
+from .usernames import normalize_username
 
 
 REQUIRED_HEADERS = [
@@ -32,7 +32,6 @@ REQUIRED_HEADERS = [
     "açıklama/tür",
 ]
 
-USERNAME_RE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
 INVALID_USERNAME_VALUES = {"-", "none", "yok", "girilemedi", "bilinmiyor"}
 
 
@@ -58,22 +57,8 @@ class ExcelStore:
         display names and free text so the collector never searches for a similar
         account by name.
         """
-        raw = str(value or "").strip()
-        if not raw:
-            return ""
-
-        if "instagram.com" in raw.lower():
-            parsed = urlparse(raw if "://" in raw else f"https://{raw}")
-            parts = [part for part in parsed.path.split("/") if part]
-            raw = parts[0] if parts else ""
-        else:
-            raw = raw.lstrip("@").strip().strip("/")
-            raw = raw.split("?", 1)[0].split("#", 1)[0].strip("/")
-
-        clean = raw.lower()
-        if clean in INVALID_USERNAME_VALUES or not USERNAME_RE.fullmatch(clean):
-            return ""
-        return clean
+        clean = normalize_username(value)
+        return "" if clean in INVALID_USERNAME_VALUES else clean
 
     def _load(self):
         try:
@@ -98,16 +83,21 @@ class ExcelStore:
 
     def _atomic_save(self, workbook) -> None:
         """Replace the same workbook in place without creating backup workbooks."""
-        temporary = self.path.with_suffix(".tmp.xlsx")
+        temporary = None
         try:
+            with NamedTemporaryFile(
+                dir=self.path.parent, prefix=f".{self.path.stem}.", suffix=".tmp.xlsx", delete=False,
+            ) as staging_file:
+                temporary = Path(staging_file.name)
             workbook.save(temporary)
             os.replace(temporary, self.path)
         except PermissionError as exc:
-            if temporary.exists():
-                temporary.unlink(missing_ok=True)
             raise ExcelStoreError(
-                "The Excel file is open in another program. Close it and try again."
+                "The Excel file is open in another program or cannot be written."
             ) from exc
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def usernames(self) -> list[str]:
         workbook, worksheet = self._load()
@@ -214,7 +204,8 @@ class ExcelStore:
         username = ExcelStore.clean_username(profile.username)
         worksheet.cell(row, headers["social"], username)
         if profile.display_name:
-            worksheet.cell(row, headers["display_name"], profile.display_name)
+            cell = worksheet.cell(row, headers["display_name"], profile.display_name)
+            cell.data_type = "s"
         if profile.posts_count is not None:
             cell = worksheet.cell(row, headers["gönderi sayısı"], int(profile.posts_count))
             cell.number_format = "0"
